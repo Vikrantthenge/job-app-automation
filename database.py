@@ -44,6 +44,15 @@ FIELDS = ["title","company","location","url","description","source","suitability
           "operations_analytics_score","evidence_score","eligibility","salary_fit",
           "decision","assessment_reasons"]
 
+def _decision(score, salary_fit, eligibility):
+    if eligibility == "Fail":
+        return "Skip"
+    if eligibility == "Pass" and score >= 75 and salary_fit != "Below target":
+        return "Apply"
+    if score >= 55:
+        return "Review"
+    return "Skip"
+
 def upsert_jobs(jobs, source="Unknown"):
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     added = 0
@@ -59,11 +68,14 @@ def upsert_jobs(jobs, source="Unknown"):
             for field in FIELDS[6:]:
                 row[field] = job.get(field, 0 if field.endswith("_score") else "")
             fp = _fingerprint(job)
-            existing = conn.execute("SELECT id FROM jobs WHERE fingerprint=?", (fp,)).fetchone()
+            existing = conn.execute("SELECT id,eligibility,status,notes FROM jobs WHERE fingerprint=?", (fp,)).fetchone()
             if existing:
-                cols = [f for f in FIELDS if f != "source"]
+                row["eligibility"] = existing["eligibility"]
+                row["decision"] = _decision(row["suitability_score"], row["salary_fit"], existing["eligibility"])
+                cols = [f for f in FIELDS if f not in ("source", "eligibility")]
                 conn.execute("UPDATE jobs SET " + ",".join(f"{f}=?" for f in cols) +
-                    ",last_seen=? WHERE fingerprint=?", (*[row[f] for f in cols], now, fp))
+                    ",eligibility=?,last_seen=?,status=?,notes=? WHERE fingerprint=?",
+                    (*[row[f] for f in cols], row["eligibility"], now, existing["status"], existing["notes"] or "", fp))
             else:
                 conn.execute("INSERT INTO jobs (fingerprint," + ",".join(FIELDS) +
                     ",first_seen,last_seen) VALUES (" + ",".join("?" for _ in range(len(FIELDS)+3)) + ")",
@@ -76,6 +88,9 @@ def get_jobs():
         return [dict(r) for r in conn.execute("SELECT * FROM jobs ORDER BY suitability_score DESC,last_seen DESC").fetchall()]
 
 def update_job_status(job_id, status):
+    allowed = ["Saved", "To Review", "Applied", "Interview", "Rejected", "Offer", "Withdrawn"]
+    if status not in allowed:
+        raise ValueError("Invalid application status.")
     with _connect() as conn:
         conn.execute("UPDATE jobs SET status=? WHERE id=?", (status, job_id))
 
@@ -94,13 +109,5 @@ def update_eligibility(job_id, eligibility):
         row = conn.execute("SELECT suitability_score,salary_fit FROM jobs WHERE id=?", (job_id,)).fetchone()
         if not row:
             return
-        score, salary_fit = row["suitability_score"], row["salary_fit"]
-        if eligibility == "Fail":
-            decision = "Skip"
-        elif eligibility == "Pass" and score >= 70 and salary_fit != "Below target":
-            decision = "Apply"
-        elif score >= 50:
-            decision = "Review"
-        else:
-            decision = "Skip"
+        decision = _decision(row["suitability_score"], row["salary_fit"], eligibility)
         conn.execute("UPDATE jobs SET eligibility=?,decision=? WHERE id=?", (eligibility,decision,job_id))

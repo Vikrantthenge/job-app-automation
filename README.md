@@ -1,41 +1,30 @@
-# 🤖 Job Application Automation Bot
+# Job Search Command Center
 
-Hi, I'm Vikrant Thenge — a data analyst and automation enthusiast blending analytics, APIs, and dashboards to solve real-world problems. This project is a fully functional **job search and auto-apply bot**, built with **Streamlit**, **Python**, and **RapidAPI's JSearch**, designed to simplify and accelerate the job hunt process.
+Streamlit job search and assessment app for senior operations and analytics leadership roles in India.
 
----
+## Included
+- JSearch/RapidAPI job search with timeout and API error handling.
+- Suitability score /100 plus a separate keyword score.
+- Salary fit estimate for simple LPA/lakh expressions.
+- Mandatory eligibility remains Unknown until manually verified against the full job description.
+- Saved-job tracker with status, notes, filtering and CSV export.
+- Duplicate detection and SQLite persistence.
 
-## 🔍 What It Does
+## Configure the API key
+Set `RAPIDAPI_KEY` in Streamlit Community Cloud → App settings → Secrets:
+```toml
+RAPIDAPI_KEY = "your_rotated_key_here"
+```
+Or set the `RAPIDAPI_KEY` environment variable locally. Never commit `.streamlit/secrets.toml`, API keys, or `jobs.db`.
 
-- ✅ Scrapes jobs from **LinkedIn**, **Naukri**, **Glassdoor**, and **Indeed**
-- ✅ Filters by keyword and location
-- ✅ Displays job title, company, location, and apply link
-- ✅ Simulates auto-apply logic for each job
-- ✅ Built with modular Python scripts and secure API integration
+## Run locally
+```bash
+pip install -r requirements.txt
+streamlit run streamlit_app.py
+```
 
----
+## Scoring limitations
+This is a transparent keyword heuristic, not a genuine ATS score or hiring prediction. It may misread salary text and cannot confirm experience, qualifications, shift preference, location or other mandatory criteria. Verify the full JD. The app never auto-submits applications. The Apply recommendation is only assigned after manual eligibility Pass, score ≥70, and salary not detected below target.
 
-## 💡 Why I Built This
-
-As someone who transitioned from aviation operations to data analytics, I know the grind of job searching. I wanted a tool that could:
-
-- Automate repetitive search tasks
-- Centralize job listings across platforms
-- Showcase my skills in API integration, dashboarding, and workflow automation
-
-This bot is part of my larger portfolio focused on **data-driven decision making**, **process optimization**, and **end-to-end automation**.
-
----
-
-## 🧰 Tech Stack
-
-| Tool        | Purpose                          |
-|-------------|----------------------------------|
-| Python      | Core logic and scripting         |
-| Streamlit   | Interactive dashboard UI         |
-| JSearch API | Job data from multiple platforms |
-| BeautifulSoup | Scraping Indeed listings       |
-| GitHub      | Version control and portfolio    |
-
----
-
-## 🚀 How to Run Locally
+## Persistence note
+SQLite is convenient locally, but local files on Streamlit Cloud can be lost after a redeploy or restart. Use an external database if durable cross-deployment tracking is required.

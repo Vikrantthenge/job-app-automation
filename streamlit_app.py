@@ -203,10 +203,10 @@ with resume_tab:
     default_title = selected_job.get("title", "") if selected_job else ""
     default_company = selected_job.get("company", "") if selected_job else ""
     default_jd = selected_job.get("description", "") if selected_job else ""
-    jd_title = st.text_input("Target job title", value=default_title)
-    jd_company = st.text_input("Employer", value=default_company)
+    jd_title = st.text_input("Target job title", value=default_title, key=f"jd_title_{selected_job_label}")
+    jd_company = st.text_input("Employer", value=default_company, key=f"jd_company_{selected_job_label}")
     jd_text = st.text_area("Full job description", value=default_jd, height=240,
-        placeholder="Paste the complete job description, including responsibilities, essential criteria, shift requirements and qualifications.")
+        placeholder="Paste the complete job description, including responsibilities, essential criteria, shift requirements and qualifications.", key=f"jd_text_{selected_job_label}")
     if selected_job and len(default_jd.strip()) < 300:
         st.warning("The saved vacancy description may be incomplete. Paste the full JD before relying on this comparison.")
     if st.button("Compare resume with JD", type="primary", disabled=not (resume_text.strip() and jd_text.strip()), key="run_resume_review"):

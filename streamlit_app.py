@@ -215,7 +215,9 @@ with resume_tab:
         st.session_state["resume_plan"] = build_edit_plan(selected_resume_name, jd_title, jd_company, analysis)
         st.session_state["resume_review_meta"] = {"resume": selected_resume_name, "title": jd_title, "company": jd_company, "job_id": selected_job.get("id") if selected_job else ""}
         st.session_state["resume_review_text"] = st.session_state["resume_plan"]
+        st.session_state["resume_plan_editor"] = st.session_state["resume_plan"]
         st.session_state["resume_review_approved"] = False
+        st.session_state["resume_plan_approval"] = False
 
     analysis = st.session_state.get("resume_analysis")
     if analysis:

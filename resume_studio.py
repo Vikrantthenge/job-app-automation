@@ -36,8 +36,6 @@ def analyse_resume_jd(resume_text, jd_text):
     missing_terms = []
     for group, terms in KEYWORD_GROUPS.items():
         required = [term for term in terms if term in jd_lower]
-        if not required:
-            required = terms
         matched = [term for term in required if term in resume_lower]
         missing = [term for term in required if term not in resume_lower]
         groups[group] = {"required": required, "matched": matched, "missing": missing}

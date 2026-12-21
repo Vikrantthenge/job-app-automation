@@ -25,21 +25,19 @@ def _hits(text, terms):
     return [term for term in terms if term in text]
 
 def assess_job(job, profile=None):
-    """Explainable heuristic rubric: title 25, domain 20, seniority 15,
-    transferable evidence 15, salary 10, location/work mode 10, technical 5.
-    Eligibility remains a separate manual gate.
+    """Transparent heuristic: role 25, domain 20, seniority 15, outcomes 15,
+    salary 10, location/work mode 10, technical relevance 5. Eligibility is separate.
     """
     profile = profile or {}
     title = (job.get("title") or "").strip()
     description = (job.get("description") or "").strip()
     text = f"{title} {description}".lower()
     title_lower = title.lower()
+    target_titles = [x.lower() for x in (profile.get("target_roles") or TARGET_TITLES)]
 
-    exact_title = any(title_lower == term for term in TARGET_TITLES)
-    title_hits = [term for term in TARGET_TITLES if term in title_lower]
-    if exact_title:
+    if any(title_lower == term for term in target_titles):
         title_score = 25
-    elif title_hits:
+    elif any(term in title_lower for term in target_titles):
         title_score = 21
     elif any(term in title_lower for term in ["operations", "logistics", "supply chain", "workforce", "control tower", "station manager"]):
         title_score = 14
@@ -47,59 +45,47 @@ def assess_job(job, profile=None):
         title_score = 4 if any(term in title_lower for term in ["manager", "lead", "head", "consultant"]) else 0
 
     domain_hits = _hits(text, DOMAIN)
-    domain_score = min(20, round(len(domain_hits) / max(1, len(DOMAIN)) * 20))
-    # Give a minimum domain score when a target domain is explicitly present.
-    if domain_hits:
-        domain_score = max(8, min(20, len(domain_hits) * 4))
-
+    domain_score = max(8, min(20, len(domain_hits) * 4)) if domain_hits else 0
     seniority_terms = ["manager", "lead", "head", "director", "senior", "team management",
                        "people management", "stakeholder management", "workforce planning",
                        "budget", "team"]
-    seniority_hits = _hits(text, seniority_terms)
-    seniority_score = min(15, len(seniority_hits) * 2)
-
+    seniority_score = min(15, len(_hits(text, seniority_terms)) * 2)
     evidence_terms = ["kpi", "performance", "forecasting", "cost", "risk", "process improvement",
                       "service level", "capacity", "workforce", "vendor", "audit", "optimization",
                       "operational excellence", "continuous improvement"]
-    evidence_hits = _hits(text, evidence_terms)
-    evidence_score = min(15, len(evidence_hits) * 2)
+    evidence_score = min(15, len(_hits(text, evidence_terms)) * 2)
 
-    salary_values = [float(m.group(1)) for m in SALARY_RE.finditer(text)
-                     if 1 <= float(m.group(1)) <= 500]
+    salary_values = [float(m.group(1)) for m in SALARY_RE.finditer(text) if 1 <= float(m.group(1)) <= 500]
     low, high = (min(salary_values), max(salary_values)) if salary_values else (None, None)
+    target_min = int(profile.get("target_min_lpa", TARGET_MIN_LPA))
+    target_max = int(profile.get("target_max_lpa", TARGET_MAX_LPA))
     if low is None:
         salary_score, salary_fit = 5, "Undisclosed"
         salary_reason = "Salary not detected in supported LPA/lakh format; confirm with employer."
-    elif high < TARGET_MIN_LPA:
+    elif high < target_min:
         salary_score, salary_fit = 0, "Below target"
-        salary_reason = f"Detected ₹{low:g}–₹{high:g} LPA; below ₹{TARGET_MIN_LPA}–{TARGET_MAX_LPA} LPA target. Verify source."
-    elif low > TARGET_MAX_LPA:
+        salary_reason = f"Detected ₹{low:g}–₹{high:g} LPA; below ₹{target_min}–₹{target_max} LPA target. Verify source."
+    elif low > target_max:
         salary_score, salary_fit = 8, "Above target"
-        salary_reason = f"Detected ₹{low:g}–₹{high:g} LPA; confirm role scope and actual offered range."
+        salary_reason = f"Detected ₹{low:g}–₹{high:g} LPA; confirm role scope and offered range."
     else:
         salary_score, salary_fit = 10, "Potential fit"
         salary_reason = f"Detected ₹{low:g}–₹{high:g} LPA; verify with employer."
 
     location = (job.get("location") or "").lower()
-    preferred_locations = [x.lower() for x in profile.get("preferred_locations", ["mumbai", "pune", "bengaluru", "india", "remote", "hybrid"])]
-    location_score = 10 if any(x in location for x in preferred_locations) else (5 if not location or location == "unspecified" else 2)
-
-    technical_terms = ["power bi", "tableau", "sql", "python", "excel", "analytics", "dashboard", "forecasting"]
-    technical_hits = _hits(text, technical_terms)
-    technical_score = min(5, len(technical_hits))
-
+    preferred = [x.lower() for x in profile.get("preferred_locations", ["mumbai", "pune", "bengaluru", "india", "remote", "hybrid"])]
+    location_score = 10 if any(x in location for x in preferred) else (5 if not location or location == "unspecified" else 2)
+    technical_score = min(5, len(_hits(text, ["power bi", "tableau", "sql", "python", "excel", "analytics", "dashboard", "forecasting"])))
     suitability = min(100, title_score + domain_score + seniority_score + evidence_score + salary_score + location_score + technical_score)
+
     all_terms = list(dict.fromkeys(TARGET_TITLES + DOMAIN + LEADERSHIP + OPS_ANALYTICS))
     keyword_score = round(100 * len(_hits(text, all_terms)) / max(1, len(all_terms)))
-
     eligibility_reason = ("Full job description unavailable." if not description else
         "Manual verification required: essential experience, qualifications, people leadership, location and shift requirements.")
     if not description:
         eligibility_reason += " Score confidence is low because the description is missing."
 
     decision = "Review" if suitability >= 55 else "Skip"
-    if suitability >= 75:
-        decision = "Review"  # Apply is only possible after eligibility is manually passed.
     reasons = [
         f"Role alignment {title_score}/25",
         f"Domain fit {domain_score}/20 ({', '.join(domain_hits) if domain_hits else 'limited target-domain evidence'})",

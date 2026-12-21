@@ -9,10 +9,9 @@ from database import init_db, upsert_jobs, get_jobs, update_job_status, update_e
 
 st.set_page_config(page_title="Job Search Command Center", page_icon="🎯", layout="wide")
 init_db()
-logo_path = Path(__file__).parent / "assets" / "command_center_logo.svg"
-with st.sidebar:
-    if logo_path.exists():
-        st.image(str(logo_path), width=100)
+wordmark_path = Path(__file__).parent / "assets" / "command_center_wordmark.svg"
+if wordmark_path.exists():
+    st.image(str(wordmark_path), width=600)
 st.title("Job Search Command Center")
 st.caption("Your personal career and job-match engine | Operations • Analytics • Leadership")
 

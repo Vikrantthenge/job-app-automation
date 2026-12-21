@@ -6,6 +6,7 @@ import streamlit as st
 from jsearch_scraper import fetch_jobs_jsearch
 from scoring import assess_job
 from database import init_db, upsert_jobs, get_jobs, update_job_status, update_eligibility, add_note
+from resume_studio import extract_resume_text, analyse_resume_jd, build_edit_plan
 
 st.set_page_config(page_title="Job Search Command Center", page_icon="🎯", layout="wide")
 init_db()
@@ -40,7 +41,7 @@ except Exception:
     api_key = ""
 api_key = api_key or os.getenv("RAPIDAPI_KEY", "")
 
-search_tab, rec_tab, tracker_tab, profile_tab = st.tabs(["Search jobs", "Today's recommendations", "Saved jobs & tracker", "Profile & scoring"])
+search_tab, rec_tab, tracker_tab, profile_tab, resume_tab = st.tabs(["Search jobs", "Today's recommendations", "Saved jobs & tracker", "Profile & scoring", "Resume Studio"])
 with search_tab:
     st.subheader("Find vacancies")
     c1, c2, c3 = st.columns([2, 1, 1])
@@ -169,6 +170,96 @@ with profile_tab:
         {"Factor":"Technical relevance","Weight":"5"},
     ]))
     st.warning("Rule-based score, not a hiring prediction. It cannot verify employer claims or prove eligibility. Always read the full vacancy. Profile settings are session-based in this version.")
+
+with resume_tab:
+    st.subheader("Resume Studio")
+    st.write("Compare a resume with a target job description, review evidence gaps, and approve an edit plan before making any changes.")
+    st.info("Privacy and persistence: uploaded resumes are processed in this Streamlit session and are not committed to GitHub. Session uploads and the review log can disappear when the session ends or the app restarts. Download your review plan and keep your own approved resume files.")
+    uploaded_files = st.file_uploader("Upload your current resume version(s)", type=["pdf", "docx"], accept_multiple_files=True, key="resume_uploads")
+    if uploaded_files:
+        upload_names = [f.name for f in uploaded_files]
+        selected_resume_name = st.selectbox("Choose the base resume", upload_names,
+            index=next((i for i, n in enumerate(upload_names) if "operations_strategy" in n.lower()), 0))
+        selected_file = next(f for f in uploaded_files if f.name == selected_resume_name)
+        try:
+            resume_text = extract_resume_text(selected_file.name, selected_file.getvalue())
+            st.caption(f"Loaded {selected_file.name} · {len(resume_text.split())} words extracted")
+            if not resume_text:
+                st.warning("No selectable text was extracted. This may be a scanned PDF; upload a text-based PDF or DOCX.")
+        except Exception as exc:
+            resume_text = ""
+            st.error(f"Could not read this resume: {exc}")
+    else:
+        selected_resume_name = ""
+        resume_text = ""
+        st.caption("Suggested starting point: Vikrant_Thenge_Operations_Strategy_Resume.pdf. Keep the AOCC version for airport operations control roles.")
+
+    saved_records = get_jobs()
+    job_options = {"Paste a job description": None}
+    for record in saved_records:
+        job_options[f"{record.get('title', 'Untitled')} | {record.get('company', 'Unknown')} (ID {record.get('id')})"] = record
+    selected_job_label = st.selectbox("Use a saved vacancy or paste a JD", list(job_options.keys()))
+    selected_job = job_options[selected_job_label]
+    default_title = selected_job.get("title", "") if selected_job else ""
+    default_company = selected_job.get("company", "") if selected_job else ""
+    default_jd = selected_job.get("description", "") if selected_job else ""
+    jd_title = st.text_input("Target job title", value=default_title)
+    jd_company = st.text_input("Employer", value=default_company)
+    jd_text = st.text_area("Full job description", value=default_jd, height=240,
+        placeholder="Paste the complete job description, including responsibilities, essential criteria, shift requirements and qualifications.")
+    if selected_job and len(default_jd.strip()) < 300:
+        st.warning("The saved vacancy description may be incomplete. Paste the full JD before relying on this comparison.")
+    if st.button("Compare resume with JD", type="primary", disabled=not (resume_text.strip() and jd_text.strip()), key="run_resume_review"):
+        analysis = analyse_resume_jd(resume_text, jd_text)
+        st.session_state["resume_analysis"] = analysis
+        st.session_state["resume_plan"] = build_edit_plan(selected_resume_name, jd_title, jd_company, analysis)
+        st.session_state["resume_review_meta"] = {"resume": selected_resume_name, "title": jd_title, "company": jd_company, "job_id": selected_job.get("id") if selected_job else ""}
+        st.session_state["resume_review_text"] = st.session_state["resume_plan"]
+        st.session_state["resume_review_approved"] = False
+
+    analysis = st.session_state.get("resume_analysis")
+    if analysis:
+        meta = st.session_state.get("resume_review_meta", {})
+        score_col, gaps_col = st.columns([1, 2])
+        score_col.metric("JD keyword coverage", f"{analysis['keyword_score']}/100")
+        score_col.caption("Heuristic coverage only, not an ATS score or probability of interview.")
+        with gaps_col:
+            st.markdown("**Potential keyword gaps to inspect**")
+            st.write(", ".join(analysis["missing"][:30]) if analysis["missing"] else "No gaps detected by this small keyword dictionary.")
+        st.markdown("**Coverage by skill group**")
+        group_rows = []
+        for group, values in analysis["groups"].items():
+            group_rows.append({"Skill group": group, "JD terms checked": len(values["required"]),
+                "Found in resume": len(values["matched"]), "Potential gaps": ", ".join(values["missing"]) or "None detected"})
+        st.dataframe(pd.DataFrame(group_rows), use_container_width=True, hide_index=True)
+        if analysis["warnings"]:
+            st.markdown("**Evidence and integrity checks**")
+            for warning in analysis["warnings"]:
+                st.warning(warning)
+        st.markdown("**Edit plan (editable)**")
+        review_text = st.text_area("Review and revise the proposed plan before approval",
+            value=st.session_state.get("resume_review_text", st.session_state.get("resume_plan", "")),
+            height=300, key="resume_plan_editor")
+        approve = st.checkbox("I reviewed the plan and approve these recommendations for a separate tailored copy.",
+            value=st.session_state.get("resume_review_approved", False), key="resume_plan_approval")
+        st.download_button("Download resume review plan (.md)", data=review_text,
+            file_name="resume_review_plan.md", mime="text/markdown")
+        if st.button("Record approved review in session log", disabled=not approve, key="save_resume_review"):
+            history = st.session_state.setdefault("resume_review_history", [])
+            history.append({"reviewed_at": pd.Timestamp.now().isoformat(timespec="seconds"),
+                "job_id": meta.get("job_id", ""), "job_title": meta.get("title", ""),
+                "company": meta.get("company", ""), "base_resume": meta.get("resume", ""),
+                "keyword_coverage": analysis["keyword_score"], "approved": "Yes",
+                "review_plan": review_text})
+            st.success("Review recorded for this session. Download the log below if you need a durable copy.")
+        history = st.session_state.get("resume_review_history", [])
+        if history:
+            st.markdown("**Resume review history (current session)**")
+            history_df = pd.DataFrame([{k: v for k, v in item.items() if k != "review_plan"} for item in history])
+            st.dataframe(history_df, use_container_width=True, hide_index=True)
+            st.download_button("Export review history CSV", history_df.to_csv(index=False).encode("utf-8"),
+                file_name="resume_review_history.csv", mime="text/csv")
+        st.caption("This first version generates a review plan, not a rewritten resume file. It does not invent experience, rewrite the original upload, submit applications, or permanently store your resume. A future stage can add approved DOCX generation and durable version storage.")
 
 st.divider()
 st.caption("Keep RAPIDAPI_KEY in Streamlit Secrets only. SQLite on Streamlit Cloud may reset after restart or redeploy; use an external database for durable history.")
